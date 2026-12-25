@@ -3,14 +3,14 @@
   "upstream_type": "archive",
   "upstream_ref": null,
   "upstream_subdir": null,
-  "source_filename": null,
-  "source_sha256": "",
-  "content_sha256": "",
-  "etag_or_last_modified": "",
-  "etag": null,
-  "last_modified": null,
+  "source_filename": "zhihu-cli-skill.zip",
+  "source_sha256": "a7dafb1879b4b2c43659308f541d8f675df447d6721bed144c67ff28bdba27fc",
+  "content_sha256": "1ab206ccce367a9c731949ca7699f90e823cf208f5167d9dcc5084deee1be882",
+  "etag_or_last_modified": "\"f04b975eba3157ab85422832a1045018\"",
+  "etag": "\"f04b975eba3157ab85422832a1045018\"",
+  "last_modified": "Mon, 07 Dec 2026 02:55:06 GMT",
   "upstream_commit": null,
-  "synced_at_utc": null,
-  "current_tag": null,
-  "file_count": 0
+  "synced_at_utc": "2026-12-25T06:35:16Z",
+  "current_tag": "v0.8.1",
+  "file_count": 26
 }
