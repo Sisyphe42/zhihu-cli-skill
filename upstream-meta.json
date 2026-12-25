@@ -1,0 +1,16 @@
+{
+  "upstream_source": "https://developer-cdn.zhihu.com/zhihu-cli/releases/stable/skill/zhihu-cli-skill.zip",
+  "upstream_type": "archive",
+  "upstream_ref": null,
+  "upstream_subdir": null,
+  "source_filename": null,
+  "source_sha256": "",
+  "content_sha256": "",
+  "etag_or_last_modified": "",
+  "etag": null,
+  "last_modified": null,
+  "upstream_commit": null,
+  "synced_at_utc": null,
+  "current_tag": null,
+  "file_count": 0
+}

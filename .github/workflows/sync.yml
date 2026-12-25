@@ -1,0 +1,88 @@
+name: Sync upstream skill
+
+on:
+  schedule:
+    # Scheduled runs use the default branch only.
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Re-tag and publish a release even when the content did not change"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MIRROR_UPSTREAM_URL: "https://developer-cdn.zhihu.com/zhihu-cli/releases/stable/skill/zhihu-cli-skill.zip"
+  MIRROR_UPSTREAM_TYPE: "archive"
+  MIRROR_UPSTREAM_REF: ""
+  MIRROR_UPSTREAM_SUBDIR: ""
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.sync.outputs.release }}
+      tag: ${{ steps.sync.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history so tags and the previous release can be compared.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Sync upstream into skill/
+        id: sync
+        env:
+          MIRROR_FORCE_RELEASE: ${{ inputs.force_release && 'true' || 'false' }}
+          # Scoped to this step, so no other step or action can see the credential.
+          # Empty when the secret is not configured; the script treats that as "no credential".
+          MIRROR_UPSTREAM_TOKEN: ${{ secrets.MIRROR_UPSTREAM_TOKEN }}
+        run: python3 scripts/mirror_sync.py sync --github-output "$GITHUB_OUTPUT"
+
+      - name: Commit, tag and push
+        if: steps.sync.outputs.release == 'true'
+        env:
+          # Outputs come from upstream content, so they are passed as data, never spliced into the script.
+          TAG: ${{ steps.sync.outputs.tag }}
+          COMMIT_MESSAGE: ${{ steps.sync.outputs.commit_message }}
+          BRANCH: ${{ github.ref_name }}
+          CHANGED: ${{ steps.sync.outputs.changed }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- skill upstream-meta.json
+          if ! git diff --cached --quiet; then
+            git commit -m "$COMMIT_MESSAGE"
+          elif [ "$CHANGED" = "true" ]; then
+            echo "::error::the sync reported a content change but nothing was staged; check .gitattributes and .gitignore"
+            exit 1
+          fi
+          git tag -- "$TAG"
+          # Branch and tag in one atomic push: the remote never holds the tag without its commit.
+          if ! git push --atomic origin "HEAD:refs/heads/$BRANCH" "refs/tags/$TAG"; then
+            echo "::notice::the branch moved on the remote; rebasing and retrying once"
+            git pull --rebase --autostash origin "$BRANCH"
+            git tag -f -- "$TAG"
+            git push --atomic origin "HEAD:refs/heads/$BRANCH" "refs/tags/$TAG"
+          fi
+
+  # A push made with GITHUB_TOKEN does not start other workflows, so the release is
+  # published here by calling the reusable workflow as a job.
+  release:
+    needs: sync
+    if: needs.sync.outputs.release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.sync.outputs.tag }}
+    secrets:
+      MIRROR_UPSTREAM_TOKEN: ${{ secrets.MIRROR_UPSTREAM_TOKEN }}

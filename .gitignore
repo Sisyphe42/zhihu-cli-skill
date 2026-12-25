@@ -1,0 +1,18 @@
+# Local configuration for scripts/mirror_sync.py. Never commit a real .env.
+# Every pattern is anchored with a leading slash: an unanchored pattern would also
+# match upstream files with the same name inside skill/, and the mirror would
+# silently drop them.
+/.env
+/.env.*
+!/.env.example
+
+# Release assets built by scripts/mirror_sync.py and the downloaded upstream archive.
+/dist/
+/.mirror-cache/
+
+# Temporary files written by the sync script at the repository root.
+/*.tmp
+
+# Do not add patterns such as __pycache__/ or *.pyc without a leading slash:
+# an unanchored pattern would also hide files inside skill/, and the mirror
+# would silently drop that upstream content.

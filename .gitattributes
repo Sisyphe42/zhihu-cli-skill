@@ -1,0 +1,5 @@
+# The mirror must be byte-identical to the upstream on every machine.
+# Without this, a host with core.autocrlf=true (the Windows default) checks out CRLF
+# line endings, so the same commit would hold different bytes on different machines
+# and the recorded content hash would no longer describe what users download.
+skill/** -text
