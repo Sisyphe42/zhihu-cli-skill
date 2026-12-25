@@ -45,6 +45,7 @@ EXIT_USAGE = 2
 SCRIPT_VERSION = "1.0.0"
 META_NAME = "upstream-meta.json"
 CACHE_DIR = ".mirror-cache"
+INBOX_DIR = "inbox"
 # Packaging junk that must never reach the mirror, plus a nested .git, which git
 # would record as a gitlink instead of the skill's files.
 JUNK_NAMES = {"__MACOSX", ".DS_Store", "Thumbs.db", ".git"}
@@ -62,7 +63,8 @@ ARCHIVE_SUFFIXES = (".zip", ".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")
 
 ENV_HELP = """\
 environment variables (environment wins over <repo-root>/.env):
-  MIRROR_UPSTREAM_URL          upstream URL or local path (required by sync)
+  MIRROR_UPSTREAM_URL          upstream URL or local path (required by sync; mode D uses inbox/<file>)
+  MIRROR_UPLOAD_COMMIT         commit SHA that delivered an archive uploaded to inbox/ (mode D)
   MIRROR_UPSTREAM_TYPE         archive | git | dir | file   (api is an alias of file)
   MIRROR_UPSTREAM_REF          git branch / tag / commit, or a version-like ref
   MIRROR_UPSTREAM_SUBDIR       directory inside the upstream to use as the skill root
@@ -148,6 +150,7 @@ class Config:
     max_files: int = 20000
     timeout: float = 60.0
     force: bool = False
+    upload_commit: str = ""
 
 
 def safe_relpath(value: str, what: str) -> Path:
@@ -193,6 +196,7 @@ def load_config(repo_root: Path) -> Config:
             log(f"tree URL: using ref={tree[0]!r} subdir={tree[1]!r}; set MIRROR_UPSTREAM_REF / MIRROR_UPSTREAM_SUBDIR to override")
     cfg.upstream_filename = get("MIRROR_UPSTREAM_FILENAME")
     cfg.upstream_token = get("MIRROR_UPSTREAM_TOKEN")
+    cfg.upload_commit = get("MIRROR_UPLOAD_COMMIT")
     cfg.auth_header = get("MIRROR_UPSTREAM_AUTH_HEADER", cfg.auth_header)
     cfg.auth_scheme = get("MIRROR_UPSTREAM_AUTH_SCHEME", cfg.auth_scheme)
     cfg.accept = get("MIRROR_UPSTREAM_ACCEPT")
@@ -261,6 +265,54 @@ def local_path(url: str) -> Path:
             raw = raw[1:]
         return Path(raw)
     return Path(url).expanduser()
+
+
+def local_upstream_path(cfg: Config) -> Path:
+    """Resolve a local upstream path; a relative path is taken relative to the repository root."""
+    raw = cfg.upstream_url
+    path = local_path(raw)
+    if (
+        path.is_absolute()
+        or raw.lower().startswith("file://")
+        or raw.startswith(("~", "/"))
+        or re.match(r"^[A-Za-z]:[\\/]", raw)
+    ):
+        return path
+    return cfg.repo_root / path
+
+
+def inbox_relative(url: str) -> str:
+    """The path relative to <repo>/inbox when the URL names a file placed inside inbox/."""
+    raw = url.replace("\\", "/").strip()
+    if (
+        not raw
+        or "://" in raw
+        or raw.startswith(("git@", "~", "/"))
+        or re.match(r"^[A-Za-z]:", raw)
+    ):
+        return ""
+    rel = Path(raw)
+    if len(rel.parts) > 1 and rel.parts[0] == INBOX_DIR:
+        return rel.as_posix()
+    return ""
+
+
+def is_inside_inbox(cfg: Config, path: Path) -> bool:
+    try:
+        rel = path.resolve().relative_to((cfg.repo_root / INBOX_DIR).resolve())
+    except (ValueError, OSError):
+        return False
+    return bool(rel.parts)
+
+
+def inbox_upload(cfg: Config):
+    """The uploaded archive path when the upstream is a file inside <repo>/inbox/, else None."""
+    if not cfg.upstream_url:
+        return None
+    if not (is_local(cfg.upstream_url) or inbox_relative(cfg.upstream_url)):
+        return None
+    path = local_upstream_path(cfg)
+    return path if is_inside_inbox(cfg, path) else None
 
 
 def looks_like_archive(path: Path) -> bool:
@@ -337,9 +389,15 @@ def split_tree_url(url: str):
 
 def public_source(cfg: Config) -> str:
     """The upstream as it is safe to record in committed files and logs."""
-    if is_local(cfg.upstream_url):
+    if not cfg.upstream_url:
+        return ""
+    if is_local(cfg.upstream_url) or inbox_relative(cfg.upstream_url):
+        path = local_upstream_path(cfg)
+        if is_inside_inbox(cfg, path):
+            # An uploaded archive is recorded by its file name; the machine path never is.
+            return f"upload:{path.name}"
         # A machine-specific path would leak into a public repository; keep only the name.
-        return f"local:{local_path(cfg.upstream_url).name}"
+        return f"local:{path.name}"
     return redact_url(cfg.upstream_url)
 
 
@@ -1073,7 +1131,7 @@ def _fetch_http(cfg: Config, old_meta: dict, skill_path: Path, accept: str = Non
 
 def _read_local(cfg: Config):
     """Read a local upstream file; the size cap and the naming rules match the HTTP path."""
-    path = local_path(cfg.upstream_url)
+    path = local_upstream_path(cfg)
     if not path.is_file():
         raise MirrorError(f"upstream file not found: {path.name}")
     if path.stat().st_size > cfg.max_bytes:
@@ -1082,9 +1140,15 @@ def _read_local(cfg: Config):
 
 
 def _fetch_archive(cfg, old_meta, tmp, skill_path, dry_run) -> Fetched:
-    if is_local(cfg.upstream_url):
+    upload_commit = None
+    if is_local(cfg.upstream_url) or inbox_relative(cfg.upstream_url):
         data, headers = _read_local(cfg)
-        name = local_path(cfg.upstream_url).name
+        path = local_upstream_path(cfg)
+        name = path.name
+        if is_inside_inbox(cfg, path):
+            # The ingest workflow passes github.sha, so the metadata points at the commit
+            # that delivered the archive.
+            upload_commit = cfg.upload_commit or None
     else:
         data, headers = _fetch_http(cfg, old_meta, skill_path)
         if data is None:
@@ -1102,6 +1166,7 @@ def _fetch_archive(cfg, old_meta, tmp, skill_path, dry_run) -> Fetched:
         source_sha256=sha256_bytes(data),
         etag=headers.get("etag"),
         last_modified=headers.get("last-modified"),
+        upstream_commit=upload_commit,
         archive_name=name,
     )
 
@@ -1119,9 +1184,9 @@ def looks_like_skill_file(data: bytes) -> bool:
 
 
 def _fetch_file(cfg, old_meta, tmp, skill_path, dry_run) -> Fetched:
-    if is_local(cfg.upstream_url):
+    if is_local(cfg.upstream_url) or inbox_relative(cfg.upstream_url):
         data, headers = _read_local(cfg)
-        name = local_path(cfg.upstream_url).name
+        name = local_upstream_path(cfg).name
     else:
         data, headers = _fetch_http(cfg, old_meta, skill_path, cfg.accept or None)
         if data is None:
@@ -1238,7 +1303,7 @@ def copy_upstream_dir(source: Path, staging: Path) -> None:
 
 
 def _fetch_dir(cfg, old_meta, tmp, skill_path, dry_run) -> Fetched:
-    source = local_path(cfg.upstream_url)
+    source = local_upstream_path(cfg)
     if not source.is_dir():
         raise MirrorError(f"upstream directory not found: {source}")
     enforce_caps(source, cfg, "the upstream directory")
@@ -1248,7 +1313,12 @@ def _fetch_dir(cfg, old_meta, tmp, skill_path, dry_run) -> Fetched:
 
 
 def fetch_upstream(cfg: Config, old_meta: dict, tmp: Path, skill_path: Path, dry_run: bool) -> Fetched:
-    kind = cfg.upstream_type or detect_type(cfg.upstream_url)
+    if cfg.upstream_type:
+        kind = cfg.upstream_type
+    elif is_local(cfg.upstream_url) or inbox_relative(cfg.upstream_url):
+        kind = detect_type(str(local_upstream_path(cfg)))
+    else:
+        kind = detect_type(cfg.upstream_url)
     if kind == "api":
         kind = "file"
     cfg.upstream_type = kind
@@ -1596,7 +1666,8 @@ def render_notes(cfg: Config, tag: str) -> str:
     lines.append(f"- Upstream source: {meta.get('upstream_source') or public_source(cfg)}")
     lines.append(f"- Upstream type: `{meta.get('upstream_type', '')}`")
     if meta.get("upstream_commit"):
-        lines.append(f"- Upstream commit: `{meta['upstream_commit']}`")
+        label = "Upload commit" if str(meta.get("upstream_source") or "").startswith("upload:") else "Upstream commit"
+        lines.append(f"- {label}: `{meta['upstream_commit']}`")
     lines.append(f"- Upstream SHA256: `{meta.get('source_sha256', '')}`")
     lines.append(f"- Content SHA256: `{meta.get('content_sha256', '')}`")
     lines.append(f"- Synced at (UTC): {meta.get('synced_at_utc', '')}")

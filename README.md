@@ -24,12 +24,19 @@ The source, checksums and time of the latest sync are recorded in [`upstream-met
 
 ## Get the skill
 
+- Install with the skills CLI:
+
+  ```bash
+  npx skills add Sisyphe42/zhihu-cli-skill
+  ```
+
 - Use the repository content directly: copy the [`skill/`](skill/) directory; or
 - Download a stable archive: open [Releases](https://github.com/Sisyphe42/zhihu-cli-skill/releases), download the assets and verify them:
 
   ```bash
   sha256sum -c SHA256SUMS.txt
   ```
+
 
 ## Cloud sync (GitHub Actions)
 
@@ -45,3 +52,7 @@ The source, checksums and time of the latest sync are recorded in [`upstream-met
 - This project is an **unofficial mirror** and has no affiliation, authorization or official partnership with the upstream owners.
 - All code, documentation and resources under `skill/` are the intellectual property and copyright of their original authors or organizations. This repository only performs automated mirroring and historical archiving, and gives no warranty about the accuracy, safety or availability of the upstream content.
 - **Takedown channel**: if the upstream copyright holder wants the mirror stopped or content removed, please open an issue in this repository; the maintainers will cooperate with the removal promptly.
+
+---
+
+Made with [skill-mirror-creator](https://github.com/Sisyphe42/skill-mirror-creator-skill).

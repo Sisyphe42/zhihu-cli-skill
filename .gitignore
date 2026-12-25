@@ -16,3 +16,7 @@
 # Do not add patterns such as __pycache__/ or *.pyc without a leading slash:
 # an unanchored pattern would also hide files inside skill/, and the mirror
 # would silently drop that upstream content.
+
+# A global excludes file (core.excludesFile) may ignore common names such as
+# *.tmp; re-include everything under skill/ so no upstream file is ever hidden.
+!/skill/**
